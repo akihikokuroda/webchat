@@ -1,0 +1,91 @@
+# Mellea Web Chat Configuration File
+# This file configures the Mellea session, backend, system prompt, and MCP tools
+
+# Backend Configuration
+backend:
+  # Backend type: ollama, openai, watsonx, huggingface
+  type: "ollama"
+  
+  # Model ID to use
+  model_id: "granite4:micro"
+  # MelleaSession(backend=OllamaModelBackend(model_ids.IBM_GRANITE_4_MICRO_3B))
+  
+  # Model options (passed to the backend)
+  model_options:
+    max_new_tokens: 500
+    temperature: 0.7
+
+# System Prompt
+# This prompt sets the behavior and personality of the assistant
+#system_prompt: |
+#  You are a helpful AI assistant powered by Mellea. You have access to various tools
+#  that can help you answer questions and perform tasks. When using tools, explain
+#  what you're doing and provide clear, helpful responses.
+system_prompt: |
+  You are a helpful AI assistant powered by Mellea. You have useful tools.
+  Use these tools to help users.
+
+# MCP Tools Configuration
+# Configure external MCP servers that provide additional tools
+mcp_tools:
+  # Example: GitHub Copilot MCP Server
+  - name: "github_copilot"
+    server_url: "https://api.githubcopilot.com/mcp/"
+    # Use environment variable for API key: export GITHUB_COPILOT_API_KEY="your_key"
+    api_key: "${GITHUB_API_KEY}"
+    transport: "streamable-http"  # streamable-http or sse
+    enabled: false  # Set to true to enable
+  
+  # Example: GitHub Copilot MCP Server
+  - name: "task-manager"
+    server_url: "http://localhost:30051/mcp/"
+    transport: "streamable-http"  # streamable-http or sse
+    enabled: true  # Set to true to enable
+  
+  # Example: Local MCP Server
+  - name: "local_tools"
+    server_url: "http://localhost:3000/sse"
+    api_key: ""
+    transport: "sse"
+    enabled: false  # Set to true to enable
+
+# Session Configuration
+session:
+  # Context type: "chat" for conversation history, "simple" for stateless
+  context_type: "chat"
+  
+  # Enable tool calling support
+  enable_tool_calls: true
+  
+  # Maximum conversation history to maintain (0 = unlimited)
+  max_history: 50
+
+# UI Configuration
+ui:
+  # Application title
+  title: "Mellea Chat Interface"
+  
+  # Input placeholder text
+  placeholder: "Type your message here..."
+  
+  # Maximum messages to display in UI
+  max_display_messages: 100
+  
+  # Enable markdown rendering in responses
+  enable_markdown: true
+
+# Server Configuration
+server:
+  # Host to bind to
+  host: "0.0.0.0"
+  
+  # Port to listen on
+  port: 8000
+  
+  # Enable CORS (useful for development)
+  enable_cors: true
+  
+  # Log level: debug, info, warning, error
+  log_level: "info"
+
+# Made with Bob
