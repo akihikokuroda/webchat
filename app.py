@@ -4,6 +4,7 @@ A web-based chat interface using Mellea for LLM interactions with MCP tool suppo
 """
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -60,6 +61,10 @@ config: Dict[str, Any] = {}
 sessions: Dict[str, MelleaSession] = {}
 mcp_managers: Dict[str, Any] = {}
 
+# Directory for storing chat sessions
+SESSIONS_DIR = Path("chat_sessions")
+SESSIONS_DIR.mkdir(exist_ok=True)
+
 
 # Pydantic models
 class ChatRequest(BaseModel):
@@ -74,6 +79,23 @@ class ChatResponse(BaseModel):
     tool_calls: List[Dict[str, Any]] = []
     session_id: str
     timestamp: str
+
+
+class SaveSessionRequest(BaseModel):
+    """Request model for saving a session."""
+    session_id: str
+    session_name: Optional[str] = None
+    conversation_history: List[Dict[str, Any]] = []
+
+
+class LoadSessionRequest(BaseModel):
+    """Request model for loading a session."""
+    session_name: str
+
+
+class RestoreSessionRequest(BaseModel):
+    """Request model for restoring session context."""
+    conversation_history: List[Dict[str, Any]]
 
 
 class HealthResponse(BaseModel):
@@ -317,6 +339,33 @@ async def health_check():
     )
 
 
+@app.get("/config")
+async def get_config():
+    """Get current configuration information for display in UI."""
+    try:
+        backend_config = config.get("backend", {})
+        backend_type = backend_config.get("type", "unknown")
+        model_id = backend_config.get("model_id", "unknown")
+        system_prompt = config.get("system_prompt", "")
+        
+        # Get enabled MCP tools
+        enabled_tools = []
+        mcp_config = config.get("mcp_tools", [])
+        for tool_config in mcp_config:
+            if tool_config.get("enabled", False):
+                enabled_tools.append(tool_config.get("name", "unknown"))
+        
+        return {
+            "backend_type": backend_type,
+            "model_id": model_id,
+            "system_prompt": system_prompt,
+            "enabled_tools": enabled_tools
+        }
+    except Exception as e:
+        logger.error(f"Error getting config: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     """Handle chat messages.
@@ -493,6 +542,198 @@ async def reset_session(session_id: Optional[str] = None):
         sessions.clear()
         logger.info("Reset all sessions")
         return {"message": "All sessions reset successfully"}
+
+
+@app.post("/save-session")
+async def save_session(request: SaveSessionRequest):
+    """Save a chat session to file.
+    
+    Args:
+        request: Save session request with session_id, optional name, and conversation history
+        
+    Returns:
+        Success message with saved session name
+    """
+    try:
+        session_id = request.session_id
+        
+        # Generate session name if not provided
+        session_name = request.session_name or f"chat_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}"
+        
+        # Use conversation history from request (sent from frontend)
+        conversation_history = request.conversation_history
+        
+        # Prepare session data
+        session_data = {
+            "session_id": session_id,
+            "session_name": session_name,
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "backend_type": config.get("backend", {}).get("type", "unknown"),
+            "model_id": config.get("backend", {}).get("model_id", "unknown"),
+            "conversation_history": conversation_history
+        }
+        
+        # Save to file
+        session_file = SESSIONS_DIR / f"{session_name}.json"
+        with open(session_file, 'w') as f:
+            json.dump(session_data, f, indent=2)
+        
+        logger.info(f"Saved session {session_id} as {session_name} with {len(conversation_history)} messages")
+        
+        return {
+            "message": "Session saved successfully",
+            "session_name": session_name,
+            "file_path": str(session_file)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error saving session: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/load-session")
+async def load_session(request: LoadSessionRequest):
+    """Load a chat session from file.
+    
+    Args:
+        request: Load session request with session_name
+        
+    Returns:
+        Loaded session data including conversation history
+    """
+    try:
+        session_name = request.session_name
+        session_file = SESSIONS_DIR / f"{session_name}.json"
+        
+        if not session_file.exists():
+            raise HTTPException(status_code=404, detail="Session file not found")
+        
+        # Load session data
+        with open(session_file, 'r') as f:
+            session_data = json.load(f)
+        
+        logger.info(f"Loaded session {session_name}")
+        
+        return {
+            "message": "Session loaded successfully",
+            "session_data": session_data
+        }
+        
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Session file not found")
+    except Exception as e:
+        logger.error(f"Error loading session: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/restore-session")
+async def restore_session(request: RestoreSessionRequest):
+    """Restore conversation history to a new session context.
+    
+    Args:
+        request: Restore session request with conversation history
+        
+    Returns:
+        New session ID with restored context
+    """
+    try:
+        # Create a new session with restored context
+        new_session_id = str(uuid4())
+        
+        # Get backend configuration
+        backend_config = config["backend"].copy()
+        system_prompt = config.get("system_prompt")
+        
+        # Add system prompt to backend model options
+        if system_prompt:
+            if "model_options" not in backend_config:
+                backend_config["model_options"] = {}
+            if ModelOption.SYSTEM_PROMPT not in backend_config["model_options"]:
+                backend_config["model_options"][ModelOption.SYSTEM_PROMPT] = system_prompt
+        
+        backend = create_backend(backend_config)
+        
+        # Choose context type
+        context_type = config.get("session", {}).get("context_type", "chat")
+        if context_type == "chat":
+            ctx = ChatContext()
+        else:
+            ctx = SimpleContext()
+        
+        # Create Mellea session
+        session = MelleaSession(backend=backend, ctx=ctx)
+        
+        # Restore conversation history by manually adding to context
+        # ChatContext stores messages in a specific format
+        for msg in request.conversation_history:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            
+            # Directly add to context messages if it's a ChatContext
+            if hasattr(ctx, 'messages') and isinstance(ctx.messages, list):
+                ctx.messages.append({"role": role, "content": content})
+            # For other context types, try add method
+            elif hasattr(ctx, 'add'):
+                ctx = ctx.add(content)
+        
+        # Update session context
+        session.ctx = ctx
+        
+        # Store session
+        sessions[new_session_id] = session
+        
+        logger.info(f"Restored session {new_session_id} with {len(request.conversation_history)} messages")
+        logger.info(f"Context type: {type(ctx)}, has messages: {hasattr(ctx, 'messages')}")
+        if hasattr(ctx, 'messages'):
+            logger.info(f"Context messages count: {len(ctx.messages)}")
+        
+        return {
+            "message": "Session context restored successfully",
+            "session_id": new_session_id,
+            "message_count": len(request.conversation_history)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error restoring session: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/list-sessions")
+async def list_sessions():
+    """List all saved chat sessions.
+    
+    Returns:
+        List of saved session names with metadata
+    """
+    try:
+        saved_sessions = []
+        
+        for session_file in SESSIONS_DIR.glob("*.json"):
+            try:
+                with open(session_file, 'r') as f:
+                    session_data = json.load(f)
+                    saved_sessions.append({
+                        "session_name": session_data.get("session_name", session_file.stem),
+                        "timestamp": session_data.get("timestamp", ""),
+                        "backend_type": session_data.get("backend_type", "unknown"),
+                        "model_id": session_data.get("model_id", "unknown"),
+                        "message_count": len(session_data.get("conversation_history", []))
+                    })
+            except Exception as e:
+                logger.error(f"Error reading session file {session_file}: {e}")
+                continue
+        
+        # Sort by timestamp (newest first)
+        saved_sessions.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+        
+        return {
+            "sessions": saved_sessions,
+            "count": len(saved_sessions)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error listing sessions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":

@@ -15,10 +15,21 @@ const elements = {
     messagesContainer: null,
     messageInput: null,
     sendButton: null,
+    saveButton: null,
+    loadButton: null,
     resetButton: null,
     loadingOverlay: null,
     statusIndicator: null,
-    statusText: null
+    statusText: null,
+    backendType: null,
+    modelId: null,
+    enabledTools: null,
+    systemPrompt: null,
+    togglePromptBtn: null,
+    systemPromptContent: null,
+    loadModal: null,
+    modalClose: null,
+    sessionsList: null
 };
 
 /**
@@ -29,16 +40,30 @@ function init() {
     elements.messagesContainer = document.getElementById('messages');
     elements.messageInput = document.getElementById('message-input');
     elements.sendButton = document.getElementById('send-btn');
+    elements.saveButton = document.getElementById('save-btn');
+    elements.loadButton = document.getElementById('load-btn');
     elements.resetButton = document.getElementById('reset-btn');
     elements.loadingOverlay = document.getElementById('loading-overlay');
     elements.statusIndicator = document.getElementById('status-indicator');
     elements.statusText = elements.statusIndicator.querySelector('.status-text');
+    elements.backendType = document.getElementById('backend-type');
+    elements.modelId = document.getElementById('model-id');
+    elements.enabledTools = document.getElementById('enabled-tools');
+    elements.systemPrompt = document.getElementById('system-prompt');
+    elements.togglePromptBtn = document.getElementById('toggle-prompt-btn');
+    elements.systemPromptContent = document.getElementById('system-prompt-content');
+    elements.loadModal = document.getElementById('load-modal');
+    elements.modalClose = document.getElementById('modal-close');
+    elements.sessionsList = document.getElementById('sessions-list');
 
     // Set up event listeners
     setupEventListeners();
 
     // Check server health
     checkHealth();
+
+    // Load configuration
+    loadConfig();
 
     // Focus on input
     elements.messageInput.focus();
@@ -64,8 +89,88 @@ function setupEventListeners() {
     // Auto-resize textarea
     elements.messageInput.addEventListener('input', autoResizeTextarea);
 
+    // Save button
+    elements.saveButton.addEventListener('click', handleSave);
+
+    // Load button
+    elements.loadButton.addEventListener('click', handleLoad);
+
     // Reset button
     elements.resetButton.addEventListener('click', handleReset);
+
+    // Toggle system prompt button
+    elements.togglePromptBtn.addEventListener('click', toggleSystemPrompt);
+
+    // Modal close button
+    elements.modalClose.addEventListener('click', closeModal);
+
+    // Close modal when clicking outside
+    elements.loadModal.addEventListener('click', (e) => {
+        if (e.target === elements.loadModal) {
+            closeModal();
+        }
+    });
+}
+
+/**
+ * Toggle system prompt visibility
+ */
+function toggleSystemPrompt() {
+    const content = elements.systemPromptContent;
+    const btn = elements.togglePromptBtn;
+    const isExpanded = content.classList.contains('expanded');
+    
+    if (isExpanded) {
+        content.classList.remove('expanded');
+        btn.classList.remove('expanded');
+    } else {
+        content.classList.add('expanded');
+        btn.classList.add('expanded');
+    }
+}
+
+/**
+ * Load configuration from server
+ */
+async function loadConfig() {
+    try {
+        const response = await fetch('/config');
+        
+        if (!response.ok) {
+            throw new Error('Failed to load configuration');
+        }
+
+        const config = await response.json();
+        
+        // Update backend type
+        elements.backendType.textContent = config.backend_type || 'Unknown';
+        
+        // Update model ID
+        elements.modelId.textContent = config.model_id || 'Unknown';
+        
+        // Update enabled tools
+        if (config.enabled_tools && config.enabled_tools.length > 0) {
+            elements.enabledTools.textContent = config.enabled_tools.join(', ');
+        } else {
+            elements.enabledTools.textContent = 'None';
+        }
+        
+        // Update system prompt
+        if (config.system_prompt) {
+            elements.systemPrompt.textContent = config.system_prompt;
+        } else {
+            elements.systemPrompt.textContent = 'No system prompt configured';
+        }
+
+        console.log('Configuration loaded:', config);
+
+    } catch (error) {
+        console.error('Error loading configuration:', error);
+        elements.backendType.textContent = 'Error';
+        elements.modelId.textContent = 'Error';
+        elements.enabledTools.textContent = 'Error';
+        elements.systemPrompt.textContent = 'Failed to load configuration';
+    }
 }
 
 /**
@@ -320,6 +425,192 @@ function showError(message) {
     setTimeout(() => {
         errorDiv.remove();
     }, 5000);
+}
+
+/**
+ * Handle save conversation
+ */
+async function handleSave() {
+    if (!state.sessionId) {
+        showError('No active conversation to save');
+        return;
+    }
+
+    if (state.messageHistory.length === 0) {
+        showError('No messages to save');
+        return;
+    }
+
+    const sessionName = prompt('Enter a name for this conversation:', `chat_${new Date().toISOString().slice(0, 10)}`);
+    
+    if (!sessionName) {
+        return; // User cancelled
+    }
+
+    try {
+        const response = await fetch('/save-session', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                session_id: state.sessionId,
+                session_name: sessionName,
+                conversation_history: state.messageHistory
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error('Failed to save session');
+        }
+
+        const data = await response.json();
+        
+        // Show success message
+        const successDiv = document.createElement('div');
+        successDiv.className = 'success-message';
+        successDiv.textContent = `✅ Conversation saved as "${data.session_name}"`;
+        elements.messagesContainer.appendChild(successDiv);
+        scrollToBottom();
+
+        setTimeout(() => {
+            successDiv.remove();
+        }, 3000);
+
+        console.log('Session saved:', data);
+
+    } catch (error) {
+        console.error('Error saving conversation:', error);
+        showError('Failed to save conversation. Please try again.');
+    }
+}
+
+/**
+ * Handle load conversation
+ */
+async function handleLoad() {
+    try {
+        // Show modal
+        elements.loadModal.classList.add('active');
+        
+        // Fetch saved sessions
+        const response = await fetch('/list-sessions');
+        
+        if (!response.ok) {
+            throw new Error('Failed to load sessions list');
+        }
+
+        const data = await response.json();
+        
+        // Display sessions
+        if (data.sessions.length === 0) {
+            elements.sessionsList.innerHTML = '<p class="no-sessions">No saved conversations found</p>';
+            return;
+        }
+
+        elements.sessionsList.innerHTML = '';
+        
+        data.sessions.forEach(session => {
+            const sessionDiv = document.createElement('div');
+            sessionDiv.className = 'session-item';
+            sessionDiv.innerHTML = `
+                <div class="session-info">
+                    <h3>${session.session_name}</h3>
+                    <p class="session-meta">
+                        ${new Date(session.timestamp).toLocaleString()} •
+                        ${session.message_count} messages •
+                        ${session.backend_type}/${session.model_id}
+                    </p>
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="loadSessionByName('${session.session_name}')">Load</button>
+            `;
+            elements.sessionsList.appendChild(sessionDiv);
+        });
+
+    } catch (error) {
+        console.error('Error loading sessions list:', error);
+        elements.sessionsList.innerHTML = '<p class="error-text">Failed to load sessions</p>';
+    }
+}
+
+/**
+ * Load a specific session by name
+ * Made global so it can be called from onclick handlers
+ */
+window.loadSessionByName = async function(sessionName) {
+    try {
+        // Step 1: Load session data from file
+        const loadResponse = await fetch('/load-session', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                session_name: sessionName
+            })
+        });
+
+        if (!loadResponse.ok) {
+            throw new Error('Failed to load session');
+        }
+
+        const loadData = await loadResponse.json();
+        const sessionData = loadData.session_data;
+
+        // Step 2: Restore session context on backend
+        const restoreResponse = await fetch('/restore-session', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                conversation_history: sessionData.conversation_history || []
+            })
+        });
+
+        if (!restoreResponse.ok) {
+            throw new Error('Failed to restore session context');
+        }
+
+        const restoreData = await restoreResponse.json();
+
+        // Step 3: Clear current conversation UI
+        elements.messagesContainer.innerHTML = '';
+        state.messageHistory = [];
+
+        // Step 4: Restore conversation history in UI
+        if (sessionData.conversation_history) {
+            sessionData.conversation_history.forEach(msg => {
+                addMessage(msg.role, msg.content);
+            });
+        }
+
+        // Step 5: Update session ID to the new restored session
+        state.sessionId = restoreData.session_id;
+
+        // Close modal
+        closeModal();
+
+        // Show success message
+        updateStatus('Loaded', 'success');
+        
+        console.log('Session loaded and context restored:', {
+            sessionData,
+            newSessionId: restoreData.session_id,
+            messageCount: restoreData.message_count
+        });
+
+    } catch (error) {
+        console.error('Error loading session:', error);
+        showError('Failed to load conversation. Please try again.');
+    }
+}
+
+/**
+ * Close the load modal
+ */
+function closeModal() {
+    elements.loadModal.classList.remove('active');
 }
 
 /**
