@@ -7,7 +7,10 @@
 const state = {
     sessionId: null,
     isProcessing: false,
-    messageHistory: []
+    messageHistory: [],
+    developmentMode: false,
+    editMode: false,
+    originalConfig: {}
 };
 
 // DOM elements
@@ -18,18 +21,24 @@ const elements = {
     saveButton: null,
     loadButton: null,
     resetButton: null,
+    devModeButton: null,
     loadingOverlay: null,
     statusIndicator: null,
     statusText: null,
     backendType: null,
     modelId: null,
     enabledTools: null,
+    requirements: null,
+    strategy: null,
     systemPrompt: null,
     togglePromptBtn: null,
     systemPromptContent: null,
     loadModal: null,
     modalClose: null,
-    sessionsList: null
+    sessionsList: null,
+    editConfigBtn: null,
+    applyConfigBtn: null,
+    cancelConfigBtn: null
 };
 
 /**
@@ -43,18 +52,24 @@ function init() {
     elements.saveButton = document.getElementById('save-btn');
     elements.loadButton = document.getElementById('load-btn');
     elements.resetButton = document.getElementById('reset-btn');
+    elements.devModeButton = document.getElementById('dev-mode-btn');
     elements.loadingOverlay = document.getElementById('loading-overlay');
     elements.statusIndicator = document.getElementById('status-indicator');
     elements.statusText = elements.statusIndicator.querySelector('.status-text');
     elements.backendType = document.getElementById('backend-type');
     elements.modelId = document.getElementById('model-id');
     elements.enabledTools = document.getElementById('enabled-tools');
+    elements.requirements = document.getElementById('requirements');
+    elements.strategy = document.getElementById('strategy');
     elements.systemPrompt = document.getElementById('system-prompt');
     elements.togglePromptBtn = document.getElementById('toggle-prompt-btn');
     elements.systemPromptContent = document.getElementById('system-prompt-content');
     elements.loadModal = document.getElementById('load-modal');
     elements.modalClose = document.getElementById('modal-close');
     elements.sessionsList = document.getElementById('sessions-list');
+    elements.editConfigBtn = document.getElementById('edit-config-btn');
+    elements.applyConfigBtn = document.getElementById('apply-config-btn');
+    elements.cancelConfigBtn = document.getElementById('cancel-config-btn');
 
     // Set up event listeners
     setupEventListeners();
@@ -98,6 +113,14 @@ function setupEventListeners() {
     // Reset button
     elements.resetButton.addEventListener('click', handleReset);
 
+    // Dev mode button
+    elements.devModeButton.addEventListener('click', toggleDevMode);
+
+    // Config edit buttons
+    elements.editConfigBtn.addEventListener('click', enterEditMode);
+    elements.applyConfigBtn.addEventListener('click', applyConfigChanges);
+    elements.cancelConfigBtn.addEventListener('click', cancelEditMode);
+
     // Toggle system prompt button
     elements.togglePromptBtn.addEventListener('click', toggleSystemPrompt);
 
@@ -110,6 +133,144 @@ function setupEventListeners() {
             closeModal();
         }
     });
+}
+
+/**
+ * Toggle development mode
+ */
+function toggleDevMode() {
+    state.developmentMode = !state.developmentMode;
+    
+    const configInfo = document.getElementById('config-info');
+    
+    if (state.developmentMode) {
+        configInfo.style.display = 'flex';
+        elements.devModeButton.classList.add('active');
+    } else {
+        configInfo.style.display = 'none';
+        elements.devModeButton.classList.remove('active');
+        // Exit edit mode if active
+        if (state.editMode) {
+            cancelEditMode();
+        }
+    }
+    
+    console.log('Development mode:', state.developmentMode ? 'ON' : 'OFF');
+}
+
+/**
+ * Enter edit mode for configuration
+ */
+function enterEditMode() {
+    state.editMode = true;
+    
+    // Store original values
+    state.originalConfig = {
+        backendType: elements.backendType.textContent,
+        modelId: elements.modelId.textContent,
+        requirements: elements.requirements.textContent,
+        strategy: elements.strategy.textContent
+    };
+    
+    // Make fields editable
+    elements.backendType.contentEditable = 'true';
+    elements.modelId.contentEditable = 'true';
+    elements.requirements.contentEditable = 'true';
+    elements.strategy.contentEditable = 'true';
+    
+    // Toggle buttons
+    elements.editConfigBtn.style.display = 'none';
+    elements.applyConfigBtn.style.display = 'inline-flex';
+    elements.cancelConfigBtn.style.display = 'inline-flex';
+    
+    console.log('Edit mode enabled');
+}
+
+/**
+ * Cancel edit mode and restore original values
+ */
+function cancelEditMode() {
+    state.editMode = false;
+    
+    // Restore original values
+    if (state.originalConfig.backendType) {
+        elements.backendType.textContent = state.originalConfig.backendType;
+        elements.modelId.textContent = state.originalConfig.modelId;
+        elements.requirements.textContent = state.originalConfig.requirements;
+        elements.strategy.textContent = state.originalConfig.strategy;
+    }
+    
+    // Make fields non-editable
+    elements.backendType.contentEditable = 'false';
+    elements.modelId.contentEditable = 'false';
+    elements.requirements.contentEditable = 'false';
+    elements.strategy.contentEditable = 'false';
+    
+    // Toggle buttons
+    elements.editConfigBtn.style.display = 'inline-flex';
+    elements.applyConfigBtn.style.display = 'none';
+    elements.cancelConfigBtn.style.display = 'none';
+    
+    console.log('Edit mode cancelled');
+}
+
+/**
+ * Apply configuration changes
+ */
+async function applyConfigChanges() {
+    try {
+        // Get updated values
+        const updatedConfig = {
+            backend_type: elements.backendType.textContent.trim(),
+            model_id: elements.modelId.textContent.trim(),
+            requirements: elements.requirements.textContent.trim(),
+            strategy: elements.strategy.textContent.trim()
+        };
+        
+        console.log('Applying config changes:', updatedConfig);
+        
+        // Send to backend
+        const response = await fetch('/update-config', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(updatedConfig)
+        });
+        
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        
+        const data = await response.json();
+        console.log('Config update response:', data);
+        
+        // Exit edit mode
+        state.editMode = false;
+        elements.backendType.contentEditable = 'false';
+        elements.modelId.contentEditable = 'false';
+        elements.requirements.contentEditable = 'false';
+        elements.strategy.contentEditable = 'false';
+        
+        // Toggle buttons
+        elements.editConfigBtn.style.display = 'inline-flex';
+        elements.applyConfigBtn.style.display = 'none';
+        elements.cancelConfigBtn.style.display = 'none';
+        
+        // Show success message
+        updateStatus('Config updated', 'success');
+        
+        // If session was restarted, clear current session
+        if (data.session_restarted) {
+            state.sessionId = null;
+            console.log('Session restarted');
+        }
+        
+    } catch (error) {
+        console.error('Error applying config changes:', error);
+        showError('Failed to apply configuration changes. Please try again.');
+        updateStatus('Error', 'error');
+    }
 }
 
 /**
@@ -142,34 +303,84 @@ async function loadConfig() {
 
         const config = await response.json();
         
-        // Update backend type
-        elements.backendType.textContent = config.backend_type || 'Unknown';
+        // Initialize development mode from config
+        state.developmentMode = config.development === true;
         
-        // Update model ID
-        elements.modelId.textContent = config.model_id || 'Unknown';
+        // Get config info container
+        const configInfo = document.getElementById('config-info');
         
-        // Update enabled tools
-        if (config.enabled_tools && config.enabled_tools.length > 0) {
-            elements.enabledTools.textContent = config.enabled_tools.join(', ');
+        if (state.developmentMode) {
+            // Show all configuration details
+            configInfo.style.display = 'flex';
+            elements.devModeButton.classList.add('active');
+            
+            // Update backend type
+            elements.backendType.textContent = config.backend_type || 'Unknown';
+            
+            // Update model ID
+            elements.modelId.textContent = config.model_id || 'Unknown';
+            
+            // Update enabled tools
+            if (config.enabled_tools && config.enabled_tools.length > 0) {
+                elements.enabledTools.textContent = config.enabled_tools.join(', ');
+            } else {
+                elements.enabledTools.textContent = 'None';
+            }
+            
+            // Update requirements
+            if (config.requirements && config.requirements.length > 0) {
+                // Format requirements - handle both strings and objects
+                const formattedReqs = config.requirements.map(req => {
+                    if (typeof req === 'string') {
+                        return req;
+                    } else if (typeof req === 'object' && req !== null) {
+                        // If it's an object, try to extract a description or convert to string
+                        return req.description || req.text || JSON.stringify(req);
+                    }
+                    return String(req);
+                });
+                elements.requirements.textContent = formattedReqs.join(', ');
+            } else {
+                elements.requirements.textContent = 'None';
+            }
+            
+            // Update strategy
+            if (config.strategy) {
+                const strategyName = config.strategy.name || 'Unknown';
+                const strategyArgs = config.strategy.args || {};
+                const argsStr = Object.keys(strategyArgs).length > 0
+                    ? `(${Object.entries(strategyArgs).map(([k, v]) => `${k}=${v}`).join(', ')})`
+                    : '';
+                elements.strategy.textContent = `${strategyName}${argsStr}`;
+            } else {
+                elements.strategy.textContent = 'None';
+            }
+            
+            // Update system prompt
+            if (config.system_prompt) {
+                elements.systemPrompt.textContent = config.system_prompt;
+            } else {
+                elements.systemPrompt.textContent = 'No system prompt configured';
+            }
         } else {
-            elements.enabledTools.textContent = 'None';
-        }
-        
-        // Update system prompt
-        if (config.system_prompt) {
-            elements.systemPrompt.textContent = config.system_prompt;
-        } else {
-            elements.systemPrompt.textContent = 'No system prompt configured';
+            // Hide configuration details in non-development mode
+            configInfo.style.display = 'none';
         }
 
         console.log('Configuration loaded:', config);
 
     } catch (error) {
         console.error('Error loading configuration:', error);
-        elements.backendType.textContent = 'Error';
-        elements.modelId.textContent = 'Error';
-        elements.enabledTools.textContent = 'Error';
-        elements.systemPrompt.textContent = 'Failed to load configuration';
+        // Only show error if in development mode
+        const configInfo = document.getElementById('config-info');
+        if (configInfo.style.display !== 'none') {
+            elements.backendType.textContent = 'Error';
+            elements.modelId.textContent = 'Error';
+            elements.enabledTools.textContent = 'Error';
+            elements.requirements.textContent = 'Error';
+            elements.strategy.textContent = 'Error';
+            elements.systemPrompt.textContent = 'Failed to load configuration';
+        }
     }
 }
 

@@ -31,6 +31,7 @@ from mellea.backends import ModelOption, model_ids
 from mellea.backends.ollama import OllamaModelBackend
 from mellea.backends.openai import OpenAIBackend
 from mellea.stdlib.context import ChatContext, SimpleContext
+from mellea.stdlib.sampling import RejectionSamplingStrategy
 
 # Load environment variables
 load_dotenv()
@@ -191,6 +192,35 @@ def create_backend(backend_config: Dict[str, Any]):
         raise ValueError(f"Unsupported backend type: {backend_type}")
 
 
+def create_strategy(strategy_config: Optional[Dict[str, Any]]):
+    """Create a sampling strategy based on configuration.
+    
+    Args:
+        strategy_config: Strategy configuration dictionary with 'name' and optional 'args'
+        
+    Returns:
+        Configured strategy instance or None if not configured
+        
+    Raises:
+        ValueError: If strategy name is unsupported
+    """
+    if not strategy_config:
+        return None
+    
+    strategy_name = strategy_config.get("name")
+    strategy_args = strategy_config.get("args", {})
+    
+    if not strategy_name:
+        return None
+    
+    logger.info(f"Creating strategy: {strategy_name} with args: {strategy_args}")
+    
+    if strategy_name == "RejectionSamplingStrategy":
+        return RejectionSamplingStrategy(**strategy_args)
+    else:
+        raise ValueError(f"Unsupported strategy: {strategy_name}")
+
+
 async def initialize_mcp_tools(mcp_config: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Initialize MCP tool connections.
     
@@ -348,6 +378,10 @@ async def get_config():
         model_id = backend_config.get("model_id", "unknown")
         system_prompt = config.get("system_prompt", "")
         
+        # Get UI configuration
+        ui_config = config.get("ui", {})
+        development = ui_config.get("development", False)
+        
         # Get enabled MCP tools
         enabled_tools = []
         mcp_config = config.get("mcp_tools", [])
@@ -355,14 +389,134 @@ async def get_config():
             if tool_config.get("enabled", False):
                 enabled_tools.append(tool_config.get("name", "unknown"))
         
+        # Get requirements
+        requirements = config.get("requirements", [])
+        
+        # Get strategy
+        strategy_config = config.get("strategy")
+        strategy_info = None
+        if strategy_config:
+            strategy_name = strategy_config.get("name", "Unknown")
+            strategy_args = strategy_config.get("args", {})
+            strategy_info = {
+                "name": strategy_name,
+                "args": strategy_args
+            }
+        
         return {
             "backend_type": backend_type,
             "model_id": model_id,
             "system_prompt": system_prompt,
-            "enabled_tools": enabled_tools
+            "enabled_tools": enabled_tools,
+            "requirements": requirements,
+            "strategy": strategy_info,
+            "development": development
         }
     except Exception as e:
         logger.error(f"Error getting config: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class UpdateConfigRequest(BaseModel):
+    """Request model for updating configuration."""
+    backend_type: Optional[str] = None
+    model_id: Optional[str] = None
+    requirements: Optional[str] = None
+    strategy: Optional[str] = None
+
+
+@app.post("/update-config")
+async def update_config(request: UpdateConfigRequest):
+    """Update runtime configuration without saving to file.
+    
+    Args:
+        request: Configuration update request
+        
+    Returns:
+        Success message and whether session was restarted
+    """
+    global config, sessions
+    
+    try:
+        session_restarted = False
+        changes = []
+        
+        # Update backend type if provided
+        if request.backend_type and request.backend_type != "Loading..." and request.backend_type != "None":
+            old_backend = config.get("backend", {}).get("type")
+            if old_backend != request.backend_type:
+                config["backend"]["type"] = request.backend_type
+                changes.append(f"backend: {old_backend} -> {request.backend_type}")
+                session_restarted = True
+        
+        # Update model ID if provided
+        if request.model_id and request.model_id != "Loading..." and request.model_id != "None":
+            old_model = config.get("backend", {}).get("model_id")
+            if old_model != request.model_id:
+                config["backend"]["model_id"] = request.model_id
+                changes.append(f"model: {old_model} -> {request.model_id}")
+                session_restarted = True
+        
+        # Update requirements if provided
+        if request.requirements is not None:
+            req_text = request.requirements.strip()
+            if req_text and req_text != "Loading..." and req_text != "None":
+                # Parse requirements - split by comma
+                new_reqs = [r.strip() for r in req_text.split(',') if r.strip()]
+                config["requirements"] = new_reqs
+                changes.append(f"requirements: {len(new_reqs)} items")
+            else:
+                config["requirements"] = []
+                changes.append("requirements: cleared")
+        
+        # Update strategy if provided
+        if request.strategy is not None:
+            strat_text = request.strategy.strip()
+            if strat_text and strat_text != "Loading..." and strat_text != "None":
+                # Parse strategy - format: "StrategyName(arg1=val1, arg2=val2)"
+                import re
+                match = re.match(r'(\w+)\((.*)\)', strat_text)
+                if match:
+                    strategy_name = match.group(1)
+                    args_str = match.group(2)
+                    strategy_args = {}
+                    if args_str:
+                        for arg in args_str.split(','):
+                            if '=' in arg:
+                                key, val = arg.split('=', 1)
+                                key = key.strip()
+                                val = val.strip()
+                                # Try to convert to int if possible
+                                try:
+                                    val = int(val)
+                                except ValueError:
+                                    pass
+                                strategy_args[key] = val
+                    config["strategy"] = {"name": strategy_name, "args": strategy_args}
+                    changes.append(f"strategy: {strategy_name}")
+                else:
+                    # Just strategy name without args
+                    config["strategy"] = {"name": strat_text, "args": {}}
+                    changes.append(f"strategy: {strat_text}")
+            else:
+                config["strategy"] = None
+                changes.append("strategy: cleared")
+        
+        # Clear all sessions if backend or model changed
+        if session_restarted:
+            sessions.clear()
+            logger.info("Cleared all sessions due to backend/model change")
+        
+        logger.info(f"Configuration updated: {', '.join(changes)}")
+        
+        return {
+            "message": "Configuration updated successfully",
+            "changes": changes,
+            "session_restarted": session_restarted
+        }
+        
+    except Exception as e:
+        logger.error(f"Error updating configuration: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -388,6 +542,13 @@ async def chat(request: ChatRequest):
         # Prepare model options
         model_options = {}
         enable_tool_calls = config.get("session", {}).get("enable_tool_calls", True)
+        
+        # Get requirements from config
+        requirements = config.get("requirements", [])
+        
+        # Get strategy from config
+        strategy_config = config.get("strategy")
+        strategy = create_strategy(strategy_config) if strategy_config else None
         
         # Check if we have any enabled MCP tools
         enabled_mcp_tools = [
@@ -422,6 +583,8 @@ async def chat(request: ChatRequest):
                     result = session.instruct(
                         request.message,
                         model_options=model_options,
+                        requirements=requirements if requirements else None,
+                        strategy=strategy,
                         tool_calls=True
                     )
                     
@@ -491,7 +654,9 @@ async def chat(request: ChatRequest):
         # Non-MCP execution (default)
         result = session.instruct(
             request.message,
-            model_options=model_options if model_options else None
+            model_options=model_options if model_options else None,
+            requirements=requirements if requirements else None,
+            strategy=strategy
         )
         
         # Extract response

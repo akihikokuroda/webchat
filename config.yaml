@@ -25,6 +25,23 @@ system_prompt: |
   You are a helpful AI assistant powered by Mellea. You have useful tools.
   Use these tools to help users.
 
+# Requirements
+# List of requirements that will be passed to instruct calls
+# Can be simple strings or more complex requirement definitions
+# Examples:
+#   - "Response should be concise"
+#   - "Use professional language"
+requirements: ["number", "between 1 and 100"]
+
+# Strategy
+# Sampling strategy for validating requirements
+# Format: {name: "strategy_name", args: {arg1: value1, arg2: value2}}
+# Example: {name: "RejectionSamplingStrategy", args: {loop_budget: 5}}
+# Available strategies:
+#   - RejectionSamplingStrategy: Retries generation until requirements are met or budget is exhausted
+# Set to null to disable strategy
+strategy: {name: "RejectionSamplingStrategy", args: {loop_budget: 5}}
+
 # MCP Tools Configuration
 # Configure external MCP servers that provide additional tools
 mcp_tools:
@@ -73,6 +90,10 @@ ui:
   
   # Enable markdown rendering in responses
   enable_markdown: true
+  
+  # Development mode - shows backend type, model id, and system prompt
+  # Set to true to show technical details, false to hide them
+  development: true
 
 # Server Configuration
 server:

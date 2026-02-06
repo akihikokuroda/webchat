@@ -12,6 +12,14 @@
         <header class="header">
             <h1 id="app-title">Mellea Chat Interface</h1>
             <div class="header-actions">
+                <button id="dev-mode-btn" class="btn btn-secondary" title="Toggle Development Mode">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M5 3L2 6L5 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M11 3L14 6L11 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M9 2L7 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    </svg>
+                    Dev
+                </button>
                 <button id="save-btn" class="btn btn-secondary" title="Save conversation">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M12 14H4C3.44772 14 3 13.5523 3 13V3C3 2.44772 3.44772 2 4 2H9L13 6V13C13 13.5523 12.5523 14 12 14Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -46,28 +54,61 @@
 
         <!-- Configuration Info -->
         <div class="config-info" id="config-info">
-            <div class="config-section">
-                <span class="config-label">Backend:</span>
-                <span class="config-value" id="backend-type">Loading...</span>
+            <div class="config-header">
+                <h3>Configuration</h3>
+                <div class="config-actions">
+                    <button id="edit-config-btn" class="btn btn-sm btn-secondary" title="Edit Configuration">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M11.5 2.5L13.5 4.5L5 13H3V11L11.5 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        Edit
+                    </button>
+                    <button id="apply-config-btn" class="btn btn-sm btn-primary" title="Apply Changes" style="display: none;">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M13 4L6 11L3 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        Apply
+                    </button>
+                    <button id="cancel-config-btn" class="btn btn-sm btn-secondary" title="Cancel" style="display: none;">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                        Cancel
+                    </button>
+                </div>
             </div>
-            <div class="config-section">
-                <span class="config-label">Model:</span>
-                <span class="config-value" id="model-id">Loading...</span>
-            </div>
-            <div class="config-section">
-                <span class="config-label">Tools:</span>
-                <span class="config-value" id="enabled-tools">Loading...</span>
-            </div>
-            <div class="config-section expandable">
-                <span class="config-label">System Prompt:</span>
-                <button class="toggle-prompt-btn" id="toggle-prompt-btn" title="Show/Hide System Prompt">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                </button>
-            </div>
-            <div class="system-prompt-content" id="system-prompt-content">
-                <pre id="system-prompt">Loading...</pre>
+            <div class="config-sections">
+                <div class="config-section">
+                    <span class="config-label">Backend:</span>
+                    <span class="config-value editable" id="backend-type" contenteditable="false">Loading...</span>
+                </div>
+                <div class="config-section">
+                    <span class="config-label">Model:</span>
+                    <span class="config-value editable" id="model-id" contenteditable="false">Loading...</span>
+                </div>
+                <div class="config-section">
+                    <span class="config-label">Tools:</span>
+                    <span class="config-value" id="enabled-tools">Loading...</span>
+                </div>
+                <div class="config-section">
+                    <span class="config-label">Requirements:</span>
+                    <span class="config-value editable" id="requirements" contenteditable="false">Loading...</span>
+                </div>
+                <div class="config-section">
+                    <span class="config-label">Strategy:</span>
+                    <span class="config-value editable" id="strategy" contenteditable="false">Loading...</span>
+                </div>
+                <div class="config-section expandable">
+                    <span class="config-label">System Prompt:</span>
+                    <button class="toggle-prompt-btn" id="toggle-prompt-btn" title="Show/Hide System Prompt">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </button>
+                </div>
+                <div class="system-prompt-content" id="system-prompt-content">
+                    <pre id="system-prompt">Loading...</pre>
+                </div>
             </div>
         </div>
 

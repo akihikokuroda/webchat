@@ -134,6 +134,32 @@ body {
     margin-bottom: var(--spacing-md);
     box-shadow: var(--shadow-sm);
     display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.config-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: var(--spacing-md);
+    border-bottom: 1px solid var(--border);
+}
+
+.config-header h3 {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.config-actions {
+    display: flex;
+    gap: var(--spacing-sm);
+}
+
+.config-sections {
+    display: flex;
     flex-wrap: wrap;
     gap: var(--spacing-lg);
     align-items: flex-start;
@@ -161,6 +187,18 @@ body {
     padding: var(--spacing-xs) var(--spacing-sm);
     background: var(--background);
     border-radius: var(--radius-sm);
+    min-width: 100px;
+}
+
+.config-value.editable[contenteditable="true"] {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+    background: white;
+    cursor: text;
+}
+
+.config-value.editable[contenteditable="true"]:focus {
+    outline: 2px solid var(--primary-hover);
 }
 
 .toggle-prompt-btn {
@@ -470,6 +508,24 @@ body {
 .btn-secondary:hover:not(:disabled) {
     background: var(--border);
     color: var(--text-primary);
+}
+
+.btn-secondary.active {
+    background: var(--success);
+    color: white;
+    border-color: var(--success);
+}
+
+.btn-secondary.active:hover:not(:disabled) {
+    background: #0ea472;
+    border-color: #0ea472;
+}
+
+.btn-sm {
+    padding: var(--spacing-sm) var(--spacing-md);
+    font-size: 0.8125rem;
+    min-width: auto;
+    min-height: auto;
 }
 
 /* Loading Overlay */
