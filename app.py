@@ -7,17 +7,20 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
+from queue import Queue
+from threading import Lock
 
 import yaml
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -65,6 +68,114 @@ mcp_managers: Dict[str, Any] = {}
 # Directory for storing chat sessions
 SESSIONS_DIR = Path("chat_sessions")
 SESSIONS_DIR.mkdir(exist_ok=True)
+
+# SSE event queue for streaming progress updates
+progress_queues: Dict[str, Queue] = {}
+progress_locks: Dict[str, Lock] = {}
+
+
+class SamplingProgressHandler(logging.Handler):
+    """Custom logging handler to capture sampling progress from fancy_logger."""
+    
+    def __init__(self, session_id: str):
+        super().__init__()
+        self.session_id = session_id
+        self.progress_pattern = re.compile(r'(\d+)%')
+        self.validation_pattern = re.compile(r'Valid:\s*(\d+)/(\d+)')
+        self.status_pattern = re.compile(r'(FAILED|SUCCESS)')
+        self.failure_pattern = re.compile(r'Invoking select_from_failure after (\d+) failed attempts')
+        
+    def emit(self, record):
+        """Process log records and emit SSE events."""
+        try:
+            message = self.format(record)
+            
+            # Skip non-fancy_logger messages
+            if record.name != 'fancy_logger':
+                return
+            
+            event_data = None
+            
+            # Parse progress percentage
+            progress_match = self.progress_pattern.search(message)
+            if progress_match:
+                percentage = int(progress_match.group(1))
+                # Extract attempt number from tqdm format (e.g., "1/5")
+                attempt_match = re.search(r'(\d+)/(\d+)\s+\[', message)
+                if attempt_match:
+                    attempt = int(attempt_match.group(1))
+                    total = int(attempt_match.group(2))
+                    event_data = {
+                        'type': 'progress',
+                        'data': {
+                            'percentage': percentage,
+                            'attempt': attempt,
+                            'total_attempts': total
+                        }
+                    }
+            
+            # Parse validation results
+            validation_match = self.validation_pattern.search(message)
+            status_match = self.status_pattern.search(message)
+            if validation_match and status_match:
+                valid_count = int(validation_match.group(1))
+                total_reqs = int(validation_match.group(2))
+                status = status_match.group(1).lower()
+                event_data = {
+                    'type': 'validation',
+                    'data': {
+                        'status': status,
+                        'valid_count': valid_count,
+                        'total_requirements': total_reqs
+                    }
+                }
+            
+            # Parse failure message
+            failure_match = self.failure_pattern.search(message)
+            if failure_match:
+                attempts = int(failure_match.group(1))
+                event_data = {
+                    'type': 'failure',
+                    'data': {
+                        'message': f'All {attempts} attempts failed',
+                        'attempts': attempts
+                    }
+                }
+            
+            # Add event to queue if we parsed something
+            if event_data and self.session_id in progress_queues:
+                with progress_locks.get(self.session_id, Lock()):
+                    progress_queues[self.session_id].put(event_data)
+                    
+        except Exception as e:
+            logger.error(f"Error in SamplingProgressHandler: {e}")
+
+
+def setup_progress_tracking(session_id: str):
+    """Set up progress tracking for a session."""
+    progress_queues[session_id] = Queue()
+    progress_locks[session_id] = Lock()
+    
+    # Add handler to fancy_logger
+    fancy_logger = logging.getLogger('fancy_logger')
+    handler = SamplingProgressHandler(session_id)
+    handler.setLevel(logging.INFO)
+    fancy_logger.addHandler(handler)
+    
+    return handler
+
+
+def cleanup_progress_tracking(session_id: str, handler: logging.Handler):
+    """Clean up progress tracking for a session."""
+    # Remove handler
+    fancy_logger = logging.getLogger('fancy_logger')
+    fancy_logger.removeHandler(handler)
+    
+    # Clean up queue and lock
+    if session_id in progress_queues:
+        del progress_queues[session_id]
+    if session_id in progress_locks:
+        del progress_locks[session_id]
 
 
 # Pydantic models
@@ -520,9 +631,154 @@ async def update_config(request: UpdateConfigRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+async def generate_sse_events(session_id: str, request: ChatRequest):
+    """Generate SSE events for chat streaming with progress updates."""
+    handler = None
+    
+    try:
+        # Set up progress tracking
+        handler = setup_progress_tracking(session_id)
+        
+        # Get or create session
+        _, session = get_or_create_session(session_id)
+        
+        logger.info(f"Processing message for session {session_id}: {request.message[:50]}...")
+        
+        # Prepare model options
+        model_options = {}
+        enable_tool_calls = config.get("session", {}).get("enable_tool_calls", True)
+        
+        # Get requirements from config
+        requirements = config.get("requirements", [])
+        
+        # Get strategy from config
+        strategy_config = config.get("strategy")
+        strategy = create_strategy(strategy_config) if strategy_config else None
+        
+        # Check if we have any enabled MCP tools
+        enabled_mcp_tools = [
+            tool_config for tool_config in config.get("mcp_tools", [])
+            if tool_config.get("enabled", False)
+        ]
+        
+        # Start processing in background and stream progress
+        import threading
+        result_container = {'result': None, 'error': None, 'tool_calls': []}
+        
+        def process_message():
+            try:
+                # If MCP tools are enabled and available, use them
+                if MCP_AVAILABLE and enable_tool_calls and enabled_mcp_tools:
+                    tool_config = enabled_mcp_tools[0]
+                    
+                    # Note: This needs to be run in async context
+                    # For now, we'll use the non-MCP path for SSE
+                    # TODO: Implement async MCP support for SSE
+                    pass
+                
+                # Non-MCP execution
+                result = session.instruct(
+                    request.message,
+                    model_options=model_options if model_options else None,
+                    requirements=requirements if requirements else None,
+                    strategy=strategy
+                )
+                
+                result_container['result'] = result
+                
+            except Exception as e:
+                result_container['error'] = str(e)
+        
+        # Start processing in background thread
+        thread = threading.Thread(target=process_message)
+        thread.start()
+        
+        # Stream progress events while processing
+        while thread.is_alive():
+            # Check for progress events
+            if session_id in progress_queues:
+                try:
+                    event = progress_queues[session_id].get(timeout=0.1)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except:
+                    # No events in queue, just wait
+                    await asyncio.sleep(0.1)
+            else:
+                await asyncio.sleep(0.1)
+        
+        # Wait for thread to complete
+        thread.join()
+        
+        # Check for errors
+        if result_container['error']:
+            yield f"data: {json.dumps({'type': 'error', 'data': {'message': result_container['error']}})}\n\n"
+            return
+        
+        # Extract response
+        result = result_container['result']
+        response_text = str(result.value) if hasattr(result, 'value') else str(result)
+        
+        # Extract tool calls if any
+        tool_calls = []
+        if hasattr(result, 'tool_calls') and result.tool_calls:
+            for tool_name, tool_call in result.tool_calls.items():
+                tool_calls.append({
+                    "tool": tool_name,
+                    "args": dict(tool_call.args) if hasattr(tool_call, 'args') else {},
+                    "result": "Tool execution requires MCP support"
+                })
+        
+        # Send completion event
+        completion_data = {
+            'type': 'complete',
+            'data': {
+                'response': response_text,
+                'tool_calls': tool_calls,
+                'session_id': session_id,
+                'timestamp': datetime.utcnow().isoformat() + "Z"
+            }
+        }
+        yield f"data: {json.dumps(completion_data)}\n\n"
+        
+        logger.info(f"Generated response for session {session_id}")
+        
+    except Exception as e:
+        logger.error(f"Error in SSE stream: {e}", exc_info=True)
+        yield f"data: {json.dumps({'type': 'error', 'data': {'message': str(e)}})}\n\n"
+    
+    finally:
+        # Clean up progress tracking
+        if handler:
+            cleanup_progress_tracking(session_id, handler)
+
+
+@app.post("/chat-stream")
+async def chat_stream(request: ChatRequest):
+    """Handle chat messages with SSE streaming for progress updates.
+    
+    Args:
+        request: Chat request with message and optional session_id
+        
+    Returns:
+        SSE stream with progress updates and final response
+    """
+    # Get or create session ID
+    session_id = request.session_id or str(uuid4())
+    
+    return StreamingResponse(
+        generate_sse_events(session_id, request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
+
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
-    """Handle chat messages.
+    """Handle chat messages (non-streaming fallback).
     
     Args:
         request: Chat request with message and optional session_id
